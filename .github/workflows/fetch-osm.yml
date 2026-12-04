@@ -1,0 +1,29 @@
+name: Fetch OSM data
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [tools/query.overpassql, .github/workflows/fetch-osm.yml]
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download from Overpass
+        run: |
+          for i in 1 2 3; do
+            curl -sf -m 300 --data-urlencode data@tools/query.overpassql \
+              https://overpass-api.de/api/interpreter -o data/raw.json && break
+            sleep 30
+          done
+          ls -la data/raw.json
+          python3 -c "import json;d=json.load(open('data/raw.json'));print(len(d['elements']),'elements')"
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/raw.json
+          git commit -m "Update OSM data" || echo "no changes"
+          git push
