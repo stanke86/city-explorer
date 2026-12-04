@@ -27,7 +27,7 @@ jobs:
         run: |
           mkdir _site
           cp -r index.html style.css src vendor _site/
-          mkdir _site/data && cp data/map.json _site/data/
+          mkdir _site/data && cp data/map.json data/terrain.bin data/terrain.json _site/data/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

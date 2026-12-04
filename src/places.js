@@ -35,5 +35,5 @@ export const KINDS = [
   { c: 'shop=supermarket', label: 'a supermarket' },
 ];
 
-// The play area: roughly Banjica plus a little around it (metres, map frame).
-export const AREA = { x: 330, z: 80, r: 1150 };
+// The play area: the screenshot Milos shared, from Dedinje to Jajinci (metres, map frame).
+export const AREA = { minX: -1100, maxX: 2970, minZ: -1710, maxZ: 2660 };

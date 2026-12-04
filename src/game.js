@@ -20,7 +20,7 @@ function writeSave(s) {
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(s)); } catch { /* private mode */ }
 }
 
-const inArea = (x, z) => (x - AREA.x) ** 2 + (z - AREA.z) ** 2 < AREA.r ** 2;
+const inArea = (x, z) => x > AREA.minX && x < AREA.maxX && z > AREA.minZ && z < AREA.maxZ;
 const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
 export class Game {
@@ -208,7 +208,7 @@ export class Game {
       this.arrowTime -= dt;
       const [tx, tz] = this.targetPoint(this.task, p.x, p.z);
       this.arrow.visible = this.arrowTime > 0;
-      this.arrow.position.set(p.x, 3.2, p.z);
+      this.arrow.position.set(p.x, p.y + 3.2, p.z);
       this.arrow.rotation.y = Math.atan2(-(tx - p.x), -(tz - p.z));
     } else this.arrow.visible = false;
 
@@ -274,7 +274,7 @@ export class Game {
 
   ringAt() {
     const p = this.player.obj.position;
-    this.ring.position.set(p.x, 0.3, p.z);
+    this.ring.position.set(p.x, p.y + 0.3, p.z);
     this.ringTime = 1.5;
   }
 

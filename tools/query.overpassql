@@ -1,14 +1,14 @@
-[out:json][timeout:600][maxsize:1073741824];
+[out:json][timeout:300];
 (
-  way["highway"](44.7355,20.4515,44.7790,20.5085);
-  way["building"](44.7355,20.4515,44.7790,20.5085);
-  way["leisure"](44.7355,20.4515,44.7790,20.5085);
-  way["landuse"](44.7355,20.4515,44.7790,20.5085);
-  way["natural"](44.7355,20.4515,44.7790,20.5085);
-  relation["building"](44.7355,20.4515,44.7790,20.5085);
-  relation["landuse"](44.7355,20.4515,44.7790,20.5085);
-  relation["leisure"](44.7355,20.4515,44.7790,20.5085);
-  node["name"](44.7355,20.4515,44.7790,20.5085);
-  way["amenity"]["name"](44.7355,20.4515,44.7790,20.5085);
+  way["highway"]({{bbox}});
+  way["building"]({{bbox}});
+  way["leisure"]({{bbox}});
+  way["landuse"]({{bbox}});
+  way["natural"]({{bbox}});
+  relation["building"]({{bbox}});
+  relation["landuse"]({{bbox}});
+  relation["leisure"]({{bbox}});
+  node["name"]({{bbox}});
+  way["amenity"]["name"]({{bbox}});
 );
 out geom;

@@ -56,142 +56,180 @@ function col(hex, jitter = 0, r = Math.random) {
   return c;
 }
 
-function flatPoly(batch, poly, y, color) {
-  const contour = poly.map(([x, z]) => new THREE.Vector2(x, z));
-  const tris = THREE.ShapeUtils.triangulateShape(contour, []);
-  for (const [i, j, k] of tris) {
-    batch.tri([poly[i][0], y, poly[i][1]], [poly[j][0], y, poly[j][1]], [poly[k][0], y, poly[k][1]], color, UP);
-  }
-}
-
 function isHouse(b, area) {
   return ['house', 'detached', 'semidetached_house', 'bungalow', 'farm', 'villa'].includes(b.k) || (b.h <= 8 && area < 160);
 }
 
-export function buildWorld(map, scene) {
-  const rand = rng(42);
-  const result = { buildingGrid: new Grid(40), roadGrid: new Grid(40), streetLabels: [], landmarks: [] };
+// Geometry is grouped into square chunks so the renderer can skip what's off screen.
+const CHUNK = 400;
+class Chunks {
+  constructor() { this.map = new Map(); }
+  get(x, z) {
+    const k = `${Math.floor(x / CHUNK)},${Math.floor(z / CHUNK)}`;
+    let b = this.map.get(k);
+    if (!b) this.map.set(k, (b = new Batch()));
+    return b;
+  }
+  addTo(scene, material, { cast = false } = {}) {
+    for (const b of this.map.values()) {
+      if (!b.pos.length) continue;
+      const m = b.mesh(material);
+      m.castShadow = cast;
+      m.receiveShadow = true;
+      scene.add(m);
+    }
+  }
+}
 
-  // ---- Ground -------------------------------------------------------------
-  const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(6000, 6000),
-    new THREE.MeshLambertMaterial({ color: '#c5d79c' }),
-  );
-  ground.rotation.x = -Math.PI / 2;
-  ground.receiveShadow = true;
-  scene.add(ground);
-
-  // ---- Areas (parks, forests, fields...) ---------------------------------
-  const areaBatch = new Batch();
-  const treeSpots = [];
+function paintGround(map, terrain, rand, maxTex) {
+  const max = Math.min(4096, maxTex || 4096);
+  const { c, ctx, toPx, scale } = terrain.canvas(max);
+  ctx.fillStyle = '#c5d79c';
+  ctx.fillRect(0, 0, c.width, c.height);
+  // gentle speckle so large fields don't look like plastic
+  for (let i = 0; i < 60000; i++) {
+    ctx.fillStyle = rand() < 0.5 ? 'rgba(255,255,230,0.08)' : 'rgba(90,110,60,0.07)';
+    const r = 1 + rand() * 3;
+    ctx.fillRect(rand() * c.width, rand() * c.height, r, r);
+  }
   const areas = [...map.areas].sort((a, b) => (AREA_LAYER[a.k] ?? 0) - (AREA_LAYER[b.k] ?? 0));
   for (const a of areas) {
     const poly = openRing(a.p);
     if (poly.length < 3) continue;
-    const y = 0.02 + (AREA_LAYER[a.k] ?? 0) * 0.012;
-    try { flatPoly(areaBatch, poly, y, col(AREA_COLORS[a.k] || '#cfd8b0', 0.03, rand)); } catch { /* bad ring */ }
-    const density = { forest: 70, park: 260, scrub: 160, cemetery: 220, garden: 300, grass: 900 }[a.k];
-    if (density) {
-      const bb = bbox(poly);
-      const count = Math.min(4000, Math.abs(signedArea(poly)) / density);
-      for (let i = 0; i < count * 1.6 && i < 8000; i++) {
-        const x = bb.minX + rand() * (bb.maxX - bb.minX), z = bb.minZ + rand() * (bb.maxZ - bb.minZ);
-        if (pointInPoly(x, z, poly)) treeSpots.push([x, z, a.k]);
-      }
+    ctx.beginPath();
+    poly.forEach(([x, z], i) => { const [px, py] = toPx(x, z); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
+    ctx.closePath();
+    ctx.fillStyle = AREA_COLORS[a.k] || '#cfd8b0';
+    ctx.fill();
+    if (['pitch', 'track', 'sport', 'play'].includes(a.k)) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+      ctx.lineWidth = Math.max(1, 0.6 * scale);
+      ctx.stroke();
     }
   }
-  const areaMesh = areaBatch.mesh(new THREE.MeshLambertMaterial({ vertexColors: true }));
-  areaMesh.receiveShadow = true;
-  scene.add(areaMesh);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
 
-  // ---- Roads ---------------------------------------------------------------
-  const roadBatch = new Batch();
+export function buildWorld(map, scene, terrain, maxTex) {
+  const rand = rng(42);
+  const H = (x, z) => terrain.height(x, z);
+  const result = { buildingGrid: new Grid(40), roadGrid: new Grid(40), streetLabels: [], landmarks: [] };
+
+  // ---- Ground: terrain mesh with painted parks/fields, plus a skirt for the horizon ----
+  scene.add(terrain.mesh(paintGround(map, terrain, rand, maxTex)));
+  const skirt = new THREE.Mesh(new THREE.PlaneGeometry(30000, 30000), new THREE.MeshLambertMaterial({ color: '#c5d79c' }));
+  skirt.rotation.x = -Math.PI / 2;
+  skirt.position.y = -2;
+  scene.add(skirt);
+
+  // ---- Tree spots from parks and forests ----
+  const treeSpots = [];
+  for (const a of map.areas) {
+    const density = { forest: 70, park: 260, scrub: 160, cemetery: 220, garden: 300, grass: 900 }[a.k];
+    if (!density) continue;
+    const poly = openRing(a.p);
+    if (poly.length < 3) continue;
+    const bb = bbox(poly);
+    const count = Math.min(4000, Math.abs(signedArea(poly)) / density);
+    for (let i = 0; i < count * 1.6 && i < 8000; i++) {
+      const x = bb.minX + rand() * (bb.maxX - bb.minX), z = bb.minZ + rand() * (bb.maxZ - bb.minZ);
+      if (pointInPoly(x, z, poly)) treeSpots.push([x, z, a.k]);
+    }
+  }
+
+  // ---- Roads, draped over the terrain ---------------------------------------------
+  const roadChunks = new Chunks();
   const order = (t) => (['footway', 'path', 'cycleway', 'steps', 'track'].includes(t) ? 0 : t === 'service' ? 1 : 2);
   const roads = [...map.roads].filter((r) => !r.tunnel).sort((a, b) => order(a.t) - order(b.t));
   for (const r of roads) {
-    const y = 0.09 + order(r.t) * 0.02;
+    const lift = 0.12 + order(r.t) * 0.04;
     const c = col(ROAD_COLORS[r.t.replace('_link', '')] || '#c8bdb0');
     const hw = r.w / 2, p = r.p;
     for (let i = 0; i < p.length - 1; i++) {
       const [ax, az] = p[i], [bx, bz] = p[i + 1];
       const dx = bx - ax, dz = bz - az, l = Math.hypot(dx, dz) || 1;
       const nx = (-dz / l) * hw, nz = (dx / l) * hw;
-      roadBatch.quad([ax + nx, y, az + nz], [bx + nx, y, bz + nz], [bx - nx, y, bz - nz], [ax - nx, y, az - nz], c, UP);
-      // round-ish joint so corners don't show gaps
-      if (i > 0) {
-        const seg = 6;
+      const batch = roadChunks.get(ax, az);
+      const n = Math.max(1, Math.ceil(l / 5));
+      for (let s = 0; s < n; s++) {
+        const t0 = s / n, t1 = (s + 1) / n;
+        const x0 = ax + dx * t0, z0 = az + dz * t0, x1 = ax + dx * t1, z1 = az + dz * t1;
+        const v = (x, z) => [x, H(x, z) + lift, z];
+        batch.quad(v(x0 + nx, z0 + nz), v(x1 + nx, z1 + nz), v(x1 - nx, z1 - nz), v(x0 - nx, z0 - nz), c, UP);
+      }
+      if (i > 0) { // round joint
+        const seg = 8, y = H(ax, az) + lift;
         for (let s = 0; s < seg; s++) {
-          const t0 = (s / seg) * Math.PI * 2, t1 = ((s + 1) / seg) * Math.PI * 2;
-          roadBatch.tri([ax, y, az], [ax + Math.cos(t0) * hw, y, az + Math.sin(t0) * hw], [ax + Math.cos(t1) * hw, y, az + Math.sin(t1) * hw], c, UP);
+          const a0 = (s / seg) * Math.PI * 2, a1 = ((s + 1) / seg) * Math.PI * 2;
+          const px = (a) => ax + Math.cos(a) * hw, pz = (a) => az + Math.sin(a) * hw;
+          batch.tri([ax, y, az], [px(a0), H(px(a0), pz(a0)) + lift, pz(a0)], [px(a1), H(px(a1), pz(a1)) + lift, pz(a1)], c, UP);
         }
       }
     }
-    // Index segments for the "which street am I on" lookup.
     for (let i = 0; i < p.length - 1; i++) {
       const seg = { road: r, a: p[i], b: p[i + 1] };
       result.roadGrid.insertBox(seg, bbox([p[i], p[i + 1]]));
     }
   }
-  const roadMesh = roadBatch.mesh(new THREE.MeshLambertMaterial({ vertexColors: true }));
-  roadMesh.receiveShadow = true;
-  scene.add(roadMesh);
+  roadChunks.addTo(scene, new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
 
-  // ---- Buildings ----------------------------------------------------------------
-  const bBatch = new Batch();
+  // ---- Buildings -----------------------------------------------------------------
+  const bChunks = new Chunks();
   for (const b of map.buildings) {
-    let poly = openRing(b.p);
+    const poly = openRing(b.p);
     if (poly.length < 3) continue;
     const area = Math.abs(signedArea(poly));
     if (area < 6) continue;
     const h = Math.max(3, b.h);
+    let base = Infinity, top = -Infinity;
+    for (const [x, z] of poly) { const y = H(x, z); base = Math.min(base, y); top = Math.max(top, y); }
+    const foot = base - 2;          // sunk into the slope so nothing floats
+    const y0 = top, y1 = top + h;   // floors start at the uphill side
     const wall = col(WALLS[Math.floor(rand() * WALLS.length)], 0.04, rand);
     const house = isHouse(b, area);
     const roofCol = col(house ? ROOF_TILE[Math.floor(rand() * ROOF_TILE.length)] : ROOF_FLAT[Math.floor(rand() * ROOF_FLAT.length)], 0.05, rand);
-    const base = wall.clone().multiplyScalar(0.82); // darker plinth
+    const plinth = wall.clone().multiplyScalar(0.8);
+    let cx = 0, cz = 0;
+    for (const [x, z] of poly) { cx += x; cz += z; }
+    cx /= poly.length; cz /= poly.length;
+    const batch = bChunks.get(cx, cz);
 
-    // Work out which way is "outside" for this ring.
     const [p0, p1] = [poly[0], poly[1]];
     const mx = (p0[0] + p1[0]) / 2, mz = (p0[1] + p1[1]) / 2;
     const ex = p1[0] - p0[0], ez = p1[1] - p0[1], el = Math.hypot(ex, ez) || 1;
-    let flip = pointInPoly(mx + (ez / el) * 0.05, mz - (ex / el) * 0.05, poly) ? -1 : 1;
+    const flip = pointInPoly(mx + (ez / el) * 0.05, mz - (ex / el) * 0.05, poly) ? -1 : 1;
 
     for (let i = 0; i < poly.length; i++) {
       const [ax, az] = poly[i], [bx, bz] = poly[(i + 1) % poly.length];
       const dx = bx - ax, dz = bz - az, l = Math.hypot(dx, dz) || 1;
       const out = [flip * dz / l, 0, -flip * dx / l];
-      bBatch.quad([ax, 0, az], [bx, 0, bz], [bx, 0.8, bz], [ax, 0.8, az], base, out);
-      bBatch.quad([ax, 0.8, az], [bx, 0.8, bz], [bx, h, bz], [ax, h, az], wall, out);
+      batch.quad([ax, foot, az], [bx, foot, bz], [bx, y0 + 0.8, bz], [ax, y0 + 0.8, az], plinth, out);
+      batch.quad([ax, y0 + 0.8, az], [bx, y0 + 0.8, bz], [bx, y1, bz], [ax, y1, az], wall, out);
     }
-
     if (house && poly.length <= 10) {
-      // simple hip roof: every edge slopes up to the centre
-      let cx = 0, cz = 0;
-      for (const [x, z] of poly) { cx += x; cz += z; }
-      cx /= poly.length; cz /= poly.length;
-      const apex = [cx, h + Math.min(3.2, Math.sqrt(area) * 0.35), cz];
+      const apex = [cx, y1 + Math.min(3.2, Math.sqrt(area) * 0.35), cz];
       for (let i = 0; i < poly.length; i++) {
         const [ax, az] = poly[i], [bx, bz] = poly[(i + 1) % poly.length];
-        bBatch.tri([ax, h, az], [bx, h, bz], apex, roofCol, [((ax + bx) / 2 - cx), 2, ((az + bz) / 2 - cz)]);
+        batch.tri([ax, y1, az], [bx, y1, bz], apex, roofCol, [((ax + bx) / 2 - cx), 2, ((az + bz) / 2 - cz)]);
       }
     } else {
-      try { flatPoly(bBatch, poly, h, roofCol); } catch { /* bad ring */ }
+      try {
+        const tris = THREE.ShapeUtils.triangulateShape(poly.map(([x, z]) => new THREE.Vector2(x, z)), []);
+        for (const [i, j, k] of tris) batch.tri([poly[i][0], y1, poly[i][1]], [poly[j][0], y1, poly[j][1]], [poly[k][0], y1, poly[k][1]], roofCol, UP);
+      } catch { /* bad ring */ }
     }
 
     const bb = bbox(poly);
     result.buildingGrid.insertBox({ poly, bb }, bb);
-    if (b.n) {
-      let cx = 0, cz = 0;
-      for (const [x, z] of poly) { cx += x; cz += z; }
-      result.landmarks.push({ n: b.n, x: cx / poly.length, z: cz / poly.length, y: h + 4, c: 'building' });
-    }
+    if (b.n) result.landmarks.push({ n: b.n, x: cx, z: cz, y: y1 + 4, c: 'building' });
   }
-  const bMesh = bBatch.mesh(new THREE.MeshLambertMaterial({ vertexColors: true }));
-  bMesh.castShadow = true;
-  bMesh.receiveShadow = true;
-  scene.add(bMesh);
+  bChunks.addTo(scene, new THREE.MeshLambertMaterial({ vertexColors: true }), { cast: true });
 
-  // ---- Trees (instanced, two shapes) -----------------------------------------
-  addTrees(scene, treeSpots, result.buildingGrid, rand);
+  // ---- Trees ---------------------------------------------------------------------
+  addTrees(scene, treeSpots, result.buildingGrid, rand, H);
 
   // ---- Street label anchors ------------------------------------------------------
   const byName = new Map();
@@ -206,19 +244,20 @@ export function buildWorld(map, scene) {
         while (acc + l >= next) {
           const t = (next - acc) / l;
           const x = ax + (bx - ax) * t, z = az + (bz - az) * t;
-          if (!spots.some(([sx, sz]) => (sx - x) ** 2 + (sz - z) ** 2 < 140 ** 2)) spots.push([x, z, Math.atan2(bx - ax, bz - az)]);
+          if (!spots.some(([sx, sz]) => (sx - x) ** 2 + (sz - z) ** 2 < 140 ** 2)) spots.push([x, z]);
           next += 60;
         }
         acc += l;
       }
     }
-    for (const [x, z, ang] of spots) result.streetLabels.push({ n: name, x, z, ang, major: !['footway', 'path', 'service', 'steps'].includes(list[0].t) });
+    const major = !['footway', 'path', 'service', 'steps'].includes(list[0].t);
+    for (const [x, z] of spots) result.streetLabels.push({ n: name, x, z, y: H(x, z), major });
   }
 
   return result;
 }
 
-function addTrees(scene, spots, buildingGrid, rand) {
+function addTrees(scene, spots, buildingGrid, rand, H) {
   const ok = spots.filter(([x, z]) => {
     for (const b of buildingGrid.query(x, z, 3)) if (pointInPoly(x, z, b.poly)) return false;
     return true;
@@ -226,28 +265,28 @@ function addTrees(scene, spots, buildingGrid, rand) {
   const round = ok.filter((_, i) => i % 3 !== 0);
   const cone = ok.filter((_, i) => i % 3 === 0);
 
-  const trunkGeo = new THREE.CylinderGeometry(0.18, 0.25, 2, 5).translate(0, 1, 0);
+  const trunkGeo = new THREE.CylinderGeometry(0.18, 0.25, 2.5, 5).translate(0, 0.75, 0);
   const blobGeo = new THREE.IcosahedronGeometry(2.1, 0).translate(0, 3.6, 0);
   const coneGeo = new THREE.ConeGeometry(1.8, 5, 6).translate(0, 4, 0);
   const trunkMat = new THREE.MeshLambertMaterial({ color: '#8a6a4f' });
   const leafMat = new THREE.MeshLambertMaterial({ flatShading: true });
 
-  const total = ok.length;
-  const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, total);
+  const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, ok.length);
   const blobs = new THREE.InstancedMesh(blobGeo, leafMat, round.length);
   const cones = new THREE.InstancedMesh(coneGeo, leafMat, cone.length);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
   const greens = ['#7fae63', '#8fbb6a', '#6fa05c', '#9cc376', '#a7c47a'];
+  const yAxis = new THREE.Vector3(0, 1, 0);
   let ti = 0;
   const place = (list, mesh) => list.forEach(([x, z], i) => {
     const k = 0.75 + rand() * 0.6;
-    q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), rand() * Math.PI * 2);
-    m.compose(p.set(x, 0, z), q, s.set(k, k, k));
+    q.setFromAxisAngle(yAxis, rand() * Math.PI * 2);
+    m.compose(p.set(x, H(x, z) - 0.5, z), q, s.set(k, k, k));
     mesh.setMatrixAt(i, m);
     mesh.setColorAt(i, tmpColor.set(greens[Math.floor(rand() * greens.length)]).offsetHSL(0, 0, (rand() - 0.5) * 0.06));
     trunks.setMatrixAt(ti++, m);
   });
   place(round, blobs);
   place(cone, cones);
-  for (const mesh of [trunks, blobs, cones]) { mesh.castShadow = true; mesh.receiveShadow = true; scene.add(mesh); }
+  for (const mesh of [trunks, blobs, cones]) { mesh.castShadow = true; mesh.receiveShadow = true; mesh.computeBoundingSphere(); scene.add(mesh); }
 }

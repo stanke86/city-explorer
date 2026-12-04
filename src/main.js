@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { buildWorld } from './world.js';
-import { pointInPoly, segDist2 } from './geo.js';
+import { Terrain } from './terrain.js';
+import { pointInPoly, segDist2, Grid } from './geo.js';
 import { Player } from './player.js';
 import { Game } from './game.js';
 import { UI } from './ui.js';
@@ -32,8 +33,9 @@ scene.add(sun, sun.target);
 const SUN_OFFSET = new THREE.Vector3(-120, 180, 80);
 
 // ---------------------------------------------------------------------------
-const map = await (await fetch('data/map.json')).json();
-const world = buildWorld(map, scene);
+const [map, terrain] = await Promise.all([fetch('data/map.json').then((r) => r.json()), Terrain.load()]);
+const H = (x, z) => terrain.height(x, z);
+const world = buildWorld(map, scene, terrain, renderer.capabilities.maxTextureSize);
 
 // ---- Labels ------------------------------------------------------------------
 function makeLabel(text, style) {
@@ -67,13 +69,8 @@ function makeLabel(text, style) {
 
 const labelGroup = new THREE.Group();
 scene.add(labelGroup);
-const streetSprites = world.streetLabels.map((l) => {
-  const s = makeLabel(l.n, 'street');
-  s.position.set(l.x, 3.2, l.z);
-  s.userData = { range: l.major ? 110 : 60, street: true, major: l.major };
-  labelGroup.add(s);
-  return s;
-});
+// Labels are only turned into sprites when you get near them, and dropped when you leave.
+const labelSpots = world.streetLabels.map((l) => ({ n: l.n, x: l.x, z: l.z, y: l.y + 3.2, street: true, major: l.major, range: l.major ? 110 : 60, style: 'street' }));
 
 const LANDMARK_CATS = /^(amenity=(hospital|school|kindergarten|university|college|place_of_worship|library|theatre|cinema|police|post_office|pharmacy|clinic|townhall|community_centre|marketplace|restaurant|cafe|fuel|bank)|shop=(mall|supermarket|department_store)|leisure=(park|stadium|sports_centre|playground)|tourism|historic|healthcare|place=(suburb|neighbourhood|quarter)|landuse=(forest|cemetery)|natural=wood)/;
 const landmarks = [];
@@ -81,15 +78,42 @@ for (const p of [...map.pois.filter((p) => LANDMARK_CATS.test(p.c)), ...world.la
   if (landmarks.some((q) => q.n === p.n && (q.x - p.x) ** 2 + (q.z - p.z) ** 2 < 200 ** 2)) continue;
   landmarks.push(p);
 }
-const landmarkSprites = landmarks.map((p) => {
-  const s = makeLabel(p.n, 'poi');
+for (const p of landmarks) {
   const big = /^place=|^landuse=|^natural=|^leisure=park/.test(p.c);
-  s.position.set(p.x, p.y ?? (big ? 30 : 14), p.z);
-  if (big) s.scale.multiplyScalar(1.4);
-  s.userData = { range: big ? 700 : 260, street: false };
-  labelGroup.add(s);
-  return s;
-});
+  labelSpots.push({ n: p.n, x: p.x, z: p.z, y: p.y ?? H(p.x, p.z) + (big ? 30 : 14), street: false, big, range: big ? 700 : 260, style: 'poi' });
+}
+const labelGrid = new Grid(250);
+for (const l of labelSpots) labelGrid.insertBox(l, { minX: l.x, maxX: l.x, minZ: l.z, maxZ: l.z });
+const liveLabels = new Set();
+
+function updateLabels(px, pz, rules, mapMode) {
+  const k = mapMode ? 3 : 1;
+  const near = labelGrid.query(px, pz, 700 * k);
+  for (const l of liveLabels) {
+    if (!near.has(l) || Math.hypot(l.x - px, l.z - pz) > l.range * k * 1.2) {
+      labelGroup.remove(l.sprite);
+      l.sprite.material.map.dispose(); l.sprite.material.dispose();
+      l.sprite = null;
+      liveLabels.delete(l);
+    }
+  }
+  for (const l of near) {
+    const allowed = l.street ? (rules.streets === 'all' || (rules.streets === 'major' && l.major)) : rules.landmarks;
+    const r = l.range * k;
+    const d = Math.hypot(l.x - px, l.z - pz);
+    if (!l.sprite && allowed && d < r) {
+      l.sprite = makeLabel(l.n, l.style);
+      if (l.big) l.sprite.scale.multiplyScalar(1.4);
+      l.sprite.position.set(l.x, l.y, l.z);
+      labelGroup.add(l.sprite);
+      liveLabels.add(l);
+    }
+    if (l.sprite) {
+      l.sprite.visible = allowed && d < r;
+      l.sprite.material.opacity = Math.min(1, (r - d) / (r * 0.3));
+    }
+  }
+}
 
 // ---- Little monuments and fountains, so photo targets have something to look at ----
 {
@@ -109,7 +133,7 @@ const landmarkSprites = landmarks.map((p) => {
       const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.5, 1.6, 8), stone); spout.position.y = 0.8;
       g.add(rim, pool, spout);
     } else continue;
-    g.position.set(p.x, 0, p.z);
+    g.position.set(p.x, H(p.x, p.z) - 0.3, p.z);
     g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
     scene.add(g);
   }
@@ -194,7 +218,7 @@ const compassEl = document.getElementById('compass');
 const overlayEl = document.getElementById('overlay');
 const camPos = new THREE.Vector3();
 const clock = new THREE.Clock();
-let lastStreet = '', streetTimer = 0;
+let lastStreet = '', streetTimer = 0, labelTimer = 0;
 
 function frame() {
   const dt = Math.min(clock.getDelta(), 0.05);
@@ -215,6 +239,7 @@ function frame() {
   const ml = Math.hypot(mx, mz);
   if (ml > 0) { mx /= ml; mz /= ml; }
   player.update(dt, mx, mz, run ? 11 : 4.5, blocked);
+  player.obj.position.y = H(player.obj.position.x, player.obj.position.z);
   if (!frozen) game.update(dt);
 
   // camera
@@ -222,9 +247,10 @@ function frame() {
   const targetPitch = mapMode ? 1.35 : pitch;
   const p = player.obj.position;
   const d = targetDist, cp = Math.cos(targetPitch);
-  camPos.set(p.x + Math.sin(yaw) * d * cp, 1.6 + Math.sin(targetPitch) * d, p.z + Math.cos(yaw) * d * cp);
+  camPos.set(p.x + Math.sin(yaw) * d * cp, p.y + 1.6 + Math.sin(targetPitch) * d, p.z + Math.cos(yaw) * d * cp);
+  camPos.y = Math.max(camPos.y, H(camPos.x, camPos.z) + 1.5); // never dip under a hill
   camera.position.lerp(camPos, 1 - Math.exp(-dt * 8));
-  camera.lookAt(p.x, 1.6, p.z);
+  camera.lookAt(p.x, p.y + 1.6, p.z);
   scene.fog.near = mapMode ? 1500 : 180;
   scene.fog.far = mapMode ? 4000 : 900;
 
@@ -233,14 +259,8 @@ function frame() {
 
   // labels: what the level allows, nearby only, fading with distance
   labelGroup.visible = labelsOn;
-  for (const s of [...streetSprites, ...landmarkSprites]) {
-    const u = s.userData;
-    const allowed = u.street ? (rules.streets === 'all' || (rules.streets === 'major' && u.major)) : rules.landmarks;
-    const r = u.range * (mapMode ? 3 : 1);
-    const dd = Math.hypot(s.position.x - p.x, s.position.z - p.z);
-    s.visible = allowed && dd < r;
-    if (s.visible) s.material.opacity = Math.min(1, (r - dd) / (r * 0.3));
-  }
+  labelTimer -= dt;
+  if (labelTimer <= 0) { labelTimer = 0.2; updateLabels(p.x, p.z, rules, mapMode); }
 
   // HUD
   streetTimer -= dt;
@@ -265,6 +285,6 @@ function frame() {
 }
 
 document.getElementById('loading').classList.add('hidden');
-window.__game = { player, world, map, game }; // handy for debugging in the console
+window.__game = { player, world, map, game, terrain }; // handy for debugging in the console
 ui.menu();
 requestAnimationFrame(frame);
