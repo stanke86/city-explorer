@@ -15,12 +15,19 @@
   <div id="compass" class="pill" title="North">N</div>
 </div>
 
-<div id="help" class="card">
-  <b>Banjica explorer</b>
-  <div><kbd>W A S D</kbd> or arrows to walk, <kbd>Shift</kbd> to run</div>
-  <div>Drag the mouse to look around, scroll to zoom</div>
-  <div><kbd>M</kbd> map view · <kbd>L</kbd> labels on/off · <kbd>H</kbd> hide help</div>
+<div id="task" class="card hidden">
+  <div id="task-meta"></div>
+  <div id="task-title"></div>
+  <div id="task-detail"></div>
+  <div id="timer"><div id="timer-fill"></div></div>
+  <div id="timer-text"></div>
 </div>
+<div id="camera-hint" class="pill hidden">📷 In range: press <kbd>F</kbd></div>
+<div id="banner"><b></b><span></span></div>
+<div id="toast" class="pill"></div>
+<div id="flash"></div>
+<figure id="photo"><img alt=""><figcaption></figcaption></figure>
+<div id="overlay" class="hidden"></div>
 
 <div id="loading" class="card">Building Banjica…</div>
 <div id="credit">Map data © OpenStreetMap contributors</div>

@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { buildWorld } from './world.js';
 import { pointInPoly, segDist2 } from './geo.js';
 import { Player } from './player.js';
+import { Game } from './game.js';
+import { UI } from './ui.js';
 
 const canvas = document.getElementById('scene');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -68,7 +70,7 @@ scene.add(labelGroup);
 const streetSprites = world.streetLabels.map((l) => {
   const s = makeLabel(l.n, 'street');
   s.position.set(l.x, 3.2, l.z);
-  s.userData = { range: l.major ? 110 : 60 };
+  s.userData = { range: l.major ? 110 : 60, street: true, major: l.major };
   labelGroup.add(s);
   return s;
 });
@@ -84,10 +86,34 @@ const landmarkSprites = landmarks.map((p) => {
   const big = /^place=|^landuse=|^natural=|^leisure=park/.test(p.c);
   s.position.set(p.x, p.y ?? (big ? 30 : 14), p.z);
   if (big) s.scale.multiplyScalar(1.4);
-  s.userData = { range: big ? 700 : 260 };
+  s.userData = { range: big ? 700 : 260, street: false };
   labelGroup.add(s);
   return s;
 });
+
+// ---- Little monuments and fountains, so photo targets have something to look at ----
+{
+  const stone = new THREE.MeshLambertMaterial({ color: '#d8cfc0', flatShading: true });
+  const bronze = new THREE.MeshLambertMaterial({ color: '#7d8f7a', flatShading: true });
+  const water = new THREE.MeshLambertMaterial({ color: '#8ec5d6' });
+  for (const p of map.pois) {
+    const g = new THREE.Group();
+    if (p.c === 'historic=memorial') {
+      const base = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.6, 1.2), stone); base.position.y = 0.8;
+      const head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.45, 1), bronze); head.position.y = 2.3;
+      const chest = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.55, 0.6, 8), bronze); chest.position.y = 1.85;
+      g.add(base, head, chest);
+    } else if (p.c === 'amenity=fountain') {
+      const rim = new THREE.Mesh(new THREE.CylinderGeometry(3, 3.2, 0.6, 20), stone); rim.position.y = 0.3;
+      const pool = new THREE.Mesh(new THREE.CylinderGeometry(2.7, 2.7, 0.62, 20), water); pool.position.y = 0.32;
+      const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.5, 1.6, 8), stone); spout.position.y = 0.8;
+      g.add(rim, pool, spout);
+    } else continue;
+    g.position.set(p.x, 0, p.z);
+    g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    scene.add(g);
+  }
+}
 
 // ---- Player --------------------------------------------------------------------
 const player = new Player(scene);
@@ -113,14 +139,38 @@ function currentStreet(x, z) {
   return best.n || ({ footway: 'Footpath', path: 'Path', service: 'Side lane', steps: 'Steps', track: 'Track' }[best.t] || 'Unnamed street');
 }
 
+// ---- Game -----------------------------------------------------------------------
+let yaw = 0, pitch = 0.42, dist = 14, mapMode = false, labelsOn = true;
+const ui = new UI();
+let rules = { streets: 'all', landmarks: true, hud: true };
+ui.onRules = (r) => {
+  rules = r;
+  mapMode = false;
+  document.getElementById('street').classList.toggle('hidden', !r.hud);
+};
+const game = new Game({ map, world, player, ui, scene, getYaw: () => yaw });
+ui.onPlay = (lvl) => game.startPlay(lvl);
+ui.onExplore = () => game.startExplore();
+ui.save = () => game.save;
+const mapAllowed = () => game.mode !== 'play' || game.level <= 2;
+
+let wantPhoto = false;
 // ---- Input & camera --------------------------------------------------------------
 const keys = new Set();
-let yaw = 0, pitch = 0.42, dist = 14, mapMode = false, labelsOn = true;
 addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'BUTTON' && (e.code === 'Enter' || e.code === 'Space')) return;
   keys.add(e.code);
-  if (e.code === 'KeyM') mapMode = !mapMode;
-  if (e.code === 'KeyL') labelsOn = !labelsOn;
-  if (e.code === 'KeyH') document.getElementById('help').classList.toggle('hidden');
+  if (e.code === 'KeyM') {
+    if (mapAllowed()) mapMode = !mapMode;
+    else ui.toast('The map is locked from level 3. Trust your memory!');
+  }
+  if (e.code === 'KeyL' && game.mode === 'explore') labelsOn = !labelsOn;
+  if (e.code === 'KeyF') wantPhoto = true;
+  if (e.code === 'KeyQ') game.hint();
+  if (e.code === 'Escape' && document.getElementById('overlay').classList.contains('hidden')) {
+    if (game.mode === 'play') { game.paused = true; ui.card('<h1>Paused</h1>', [['Resume', () => (game.paused = false), true], ['Menu', () => { game.mode = 'menu'; game.paused = false; ui.menu(); }]]); }
+    else if (game.mode === 'explore') ui.menu();
+  }
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
@@ -141,19 +191,23 @@ addEventListener('resize', () => {
 
 const streetEl = document.getElementById('street-name');
 const compassEl = document.getElementById('compass');
+const overlayEl = document.getElementById('overlay');
 const camPos = new THREE.Vector3();
 const clock = new THREE.Clock();
 let lastStreet = '', streetTimer = 0;
 
 function frame() {
   const dt = Math.min(clock.getDelta(), 0.05);
+  const frozen = !overlayEl.classList.contains('hidden') || game.paused;
 
   // movement relative to where the camera looks
   let fx = 0, fz = 0;
-  if (keys.has('KeyW') || keys.has('ArrowUp')) fz += 1;
-  if (keys.has('KeyS') || keys.has('ArrowDown')) fz -= 1;
-  if (keys.has('KeyA') || keys.has('ArrowLeft')) fx -= 1;
-  if (keys.has('KeyD') || keys.has('ArrowRight')) fx += 1;
+  if (!frozen) {
+    if (keys.has('KeyW') || keys.has('ArrowUp')) fz += 1;
+    if (keys.has('KeyS') || keys.has('ArrowDown')) fz -= 1;
+    if (keys.has('KeyA') || keys.has('ArrowLeft')) fx -= 1;
+    if (keys.has('KeyD') || keys.has('ArrowRight')) fx += 1;
+  }
   const run = keys.has('ShiftLeft') || keys.has('ShiftRight');
   const fwdX = -Math.sin(yaw), fwdZ = -Math.cos(yaw);
   const rightX = Math.cos(yaw), rightZ = -Math.sin(yaw);
@@ -161,6 +215,7 @@ function frame() {
   const ml = Math.hypot(mx, mz);
   if (ml > 0) { mx /= ml; mz /= ml; }
   player.update(dt, mx, mz, run ? 11 : 4.5, blocked);
+  if (!frozen) game.update(dt);
 
   // camera
   const targetDist = mapMode ? 520 : dist;
@@ -176,12 +231,14 @@ function frame() {
   sun.position.copy(p).add(SUN_OFFSET);
   sun.target.position.copy(p);
 
-  // labels: show nearby ones, fade with distance
+  // labels: what the level allows, nearby only, fading with distance
   labelGroup.visible = labelsOn;
   for (const s of [...streetSprites, ...landmarkSprites]) {
-    const r = s.userData.range * (mapMode ? 3 : 1);
+    const u = s.userData;
+    const allowed = u.street ? (rules.streets === 'all' || (rules.streets === 'major' && u.major)) : rules.landmarks;
+    const r = u.range * (mapMode ? 3 : 1);
     const dd = Math.hypot(s.position.x - p.x, s.position.z - p.z);
-    s.visible = dd < r;
+    s.visible = allowed && dd < r;
     if (s.visible) s.material.opacity = Math.min(1, (r - dd) / (r * 0.3));
   }
 
@@ -195,9 +252,19 @@ function frame() {
   compassEl.style.transform = `rotate(${yaw}rad)`;
 
   renderer.render(scene, camera);
+
+  // A photo has to be grabbed right after rendering, while the frame is still in the buffer.
+  if (wantPhoto) {
+    wantPhoto = false;
+    const res = game.photo();
+    if (res.ok || !res.quiet) ui.flash();
+    if (res.ok) ui.polaroid(renderer.domElement.toDataURL('image/jpeg', 0.8), res.caption);
+    else if (res.msg) ui.toast(res.msg);
+  }
   requestAnimationFrame(frame);
 }
 
 document.getElementById('loading').classList.add('hidden');
-window.__game = { player, world, map }; // handy for debugging in the console
+window.__game = { player, world, map, game }; // handy for debugging in the console
+ui.menu();
 requestAnimationFrame(frame);
