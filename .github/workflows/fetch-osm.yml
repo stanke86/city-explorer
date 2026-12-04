@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [tools/query.overpassql, tools/build_map.py, .github/workflows/fetch-osm.yml]
+    paths: [tools/query.overpassql, tools/build_map.py, tools/build_terrain.py, .github/workflows/fetch-osm.yml]
 permissions:
   contents: write
 jobs:
@@ -16,7 +16,7 @@ jobs:
           mkdir -p data; ok=0
           for url in https://overpass-api.de/api/interpreter https://overpass.private.coffee/api/interpreter https://maps.mail.ru/osm/tools/overpass/api/interpreter https://overpass.kumi.systems/api/interpreter; do
             echo "Trying $url"
-            if curl -sS -m 300 -A "city-explorer-game/1.0 (github.com/stanke86/city-explorer)" \
+            if curl -sS -m 700 -A "city-explorer-game/1.0 (github.com/stanke86/city-explorer)" \
                  --data-urlencode data@tools/query.overpassql "$url" -o data/raw.json -w "HTTP %{http_code}\n" \
                && python3 -c "import json;d=json.load(open('data/raw.json'));assert len(d['elements'])>100;print(len(d['elements']),'elements')"; then
               ok=1; break
@@ -26,10 +26,14 @@ jobs:
           test $ok = 1
       - name: Build game map
         run: python3 tools/build_map.py data/raw.json data/map.json
+      - name: Build terrain
+        run: |
+          pip install --quiet pillow
+          python3 tools/build_terrain.py
       - name: Commit
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/raw.json data/map.json
+          git add data/map.json data/terrain.bin data/terrain.json
           git commit -m "Update OSM data" || echo "no changes"
           git push

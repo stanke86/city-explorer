@@ -1,0 +1,10 @@
+{
+ "minX": -1304.2,
+ "minZ": -1948.1,
+ "step": 10.0,
+ "w": 451,
+ "h": 485,
+ "base": 89,
+ "maxHeight": 213.2,
+ "attribution": "Terrain: AWS Terrain Tiles (Mapzen), SRTM and other public sources"
+}
