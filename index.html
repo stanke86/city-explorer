@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>City Explorer · Banjica</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js" } }</script>
+</head>
+<body>
+<canvas id="scene"></canvas>
+
+<div id="hud">
+  <div id="street" class="pill"><span class="label">You're on</span><span id="street-name">…</span></div>
+  <div id="compass" class="pill" title="North">N</div>
+</div>
+
+<div id="help" class="card">
+  <b>Banjica explorer</b>
+  <div><kbd>W A S D</kbd> or arrows to walk, <kbd>Shift</kbd> to run</div>
+  <div>Drag the mouse to look around, scroll to zoom</div>
+  <div><kbd>M</kbd> map view · <kbd>L</kbd> labels on/off · <kbd>H</kbd> hide help</div>
+</div>
+
+<div id="loading" class="card">Building Banjica…</div>
+<div id="credit">Map data © OpenStreetMap contributors</div>
+
+<script type="module" src="src/main.js"></script>
+</body>
+</html>

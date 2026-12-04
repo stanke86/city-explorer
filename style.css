@@ -1,0 +1,27 @@
+:root {
+  --ink: #4a3f35;
+  --paper: rgba(255, 250, 240, 0.92);
+  --accent: #d9825b;
+  --shadow: 0 4px 18px rgba(80, 60, 40, 0.18);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #f3e9d8; color: var(--ink);
+  font-family: "Nunito", "Segoe UI", system-ui, sans-serif; }
+#scene { display: block; width: 100vw; height: 100vh; touch-action: none; }
+.pill, .card { background: var(--paper); border-radius: 16px; box-shadow: var(--shadow); }
+#hud { position: fixed; top: 16px; left: 16px; right: 16px; display: flex; justify-content: space-between;
+  align-items: flex-start; pointer-events: none; gap: 12px; }
+#street { padding: 10px 18px; display: flex; flex-direction: column; min-width: 160px; }
+#street .label { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; opacity: .6; }
+#street-name { font-size: 20px; font-weight: 700; }
+#compass { width: 48px; height: 48px; display: grid; place-items: center; font-weight: 800;
+  color: var(--accent); border-radius: 50%; transition: transform .1s linear; }
+#help { position: fixed; left: 16px; bottom: 16px; padding: 12px 16px; font-size: 14px; line-height: 1.6;
+  max-width: calc(100vw - 32px); }
+#help.hidden { display: none; }
+kbd { background: #efe3cf; border-radius: 6px; padding: 1px 6px; font-family: inherit; font-size: 12px;
+  border-bottom: 2px solid #d8c6a8; }
+#loading { position: fixed; inset: 0; margin: auto; width: fit-content; height: fit-content; padding: 18px 28px;
+  font-size: 18px; font-weight: 700; }
+#loading.hidden { display: none; }
+#credit { position: fixed; right: 10px; bottom: 6px; font-size: 11px; opacity: .6; }

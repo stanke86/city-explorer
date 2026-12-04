@@ -125,8 +125,14 @@ def building_height(t, a):
     return 9.0 if a > 250 else 7.0
 
 
+CYR = dict(zip("абвгдђежзијклљмнњопрстћуфхцчџшАБВГДЂЕЖЗИЈКЛЉМНЊОПРСТЋУФХЦЧЏШ",
+               ["a","b","v","g","d","đ","e","ž","z","i","j","k","l","lj","m","n","nj","o","p","r","s","t","ć","u","f","h","c","č","dž","š",
+                "A","B","V","G","D","Đ","E","Ž","Z","I","J","K","L","Lj","M","N","Nj","O","P","R","S","T","Ć","U","F","H","C","Č","Dž","Š"]))
+
+
 def name_of(t):
-    return t.get("name:sr-Latn") or t.get("name")
+    n = t.get("name:sr-Latn") or t.get("name")
+    return "".join(CYR.get(ch, ch) for ch in n) if n else n
 
 
 def main():
