@@ -21,31 +21,58 @@ const ROAD_COLORS = {
   pedestrian: '#dccbb0', footway: '#e3cfa9', path: '#d9c49a', cycleway: '#dcc6a5', steps: '#d4bf9f', track: '#cdb88f',
 };
 
-// Collects triangles with flat normals and per-vertex colours into one mesh.
+// Collects triangles with flat normals, per-vertex colours and UVs into one mesh.
+const NO_UV = [0.02, 0.02];
 class Batch {
-  constructor() { this.pos = []; this.nrm = []; this.col = []; }
-  tri(a, b, c, color, want) {
+  constructor() { this.pos = []; this.nrm = []; this.col = []; this.uv = []; }
+  tri(a, b, c, color, want, uvs) {
     // a, b, c are [x, y, z]. `want` is the direction the face should look.
+    let [ua, ub, uc] = uvs || [NO_UV, NO_UV, NO_UV];
     const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
     const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
     let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-    if (want && nx * want[0] + ny * want[1] + nz * want[2] < 0) { [b, c] = [c, b]; nx = -nx; ny = -ny; nz = -nz; }
+    if (want && nx * want[0] + ny * want[1] + nz * want[2] < 0) { [b, c] = [c, b]; [ub, uc] = [uc, ub]; nx = -nx; ny = -ny; nz = -nz; }
     const l = Math.hypot(nx, ny, nz) || 1;
-    for (const p of [a, b, c]) {
+    const pts = [a, b, c], uvp = [ua, ub, uc];
+    for (let i = 0; i < 3; i++) {
+      const p = pts[i];
       this.pos.push(p[0], p[1], p[2]);
       this.nrm.push(nx / l, ny / l, nz / l);
       this.col.push(color.r, color.g, color.b);
+      this.uv.push(uvp[i][0], uvp[i][1]);
     }
   }
-  quad(a, b, c, d, color, want) { this.tri(a, b, c, color, want); this.tri(a, c, d, color, want); }
+  quad(a, b, c, d, color, want, uvs) {
+    if (uvs) { this.tri(a, b, c, color, want, [uvs[0], uvs[1], uvs[2]]); this.tri(a, c, d, color, want, [uvs[0], uvs[2], uvs[3]]); }
+    else { this.tri(a, b, c, color, want); this.tri(a, c, d, color, want); }
+  }
   mesh(material) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nrm, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
     g.computeBoundingSphere();
     return new THREE.Mesh(g, material);
   }
+}
+
+// One window per 3 m x 3 m of wall: white means "keep the wall colour".
+function windowTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const x = c.getContext('2d');
+  x.fillStyle = '#ffffff'; x.fillRect(0, 0, 64, 64);
+  x.fillStyle = '#e9e2d6'; x.fillRect(16, 12, 32, 38);       // frame shadow
+  x.fillStyle = '#7f98ad'; x.fillRect(19, 15, 26, 32);       // glass
+  x.fillStyle = '#a9c0d1'; x.fillRect(19, 15, 26, 9);        // sky reflection
+  x.fillStyle = '#f7f3ea'; x.fillRect(31, 15, 2, 32);        // mullion
+  x.fillStyle = '#cfc6b6'; x.fillRect(15, 47, 34, 4);        // sill
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
 }
 
 const UP = [0, 1, 0];
@@ -144,7 +171,10 @@ export function buildWorld(map, scene, terrain, maxTex) {
   const roadChunks = new Chunks();
   const order = (t) => (['footway', 'path', 'cycleway', 'steps', 'track'].includes(t) ? 0 : t === 'service' ? 1 : 2);
   const roads = [...map.roads].filter((r) => !r.tunnel).sort((a, b) => order(a.t) - order(b.t));
+  const SIDEWALK = col('#ddd6c9'), CURB = col('#bdb5a8'), LINE = col('#f5f1e6');
+  const lamps = [];
   for (const r of roads) {
+    let dashPhase = 0, lampAcc = 20;
     const lift = 0.12 + order(r.t) * 0.04;
     const c = col(ROAD_COLORS[r.t.replace('_link', '')] || '#c8bdb0');
     const hw = r.w / 2, p = r.p;
@@ -159,6 +189,38 @@ export function buildWorld(map, scene, terrain, maxTex) {
         const x0 = ax + dx * t0, z0 = az + dz * t0, x1 = ax + dx * t1, z1 = az + dz * t1;
         const v = (x, z) => [x, H(x, z) + lift, z];
         batch.quad(v(x0 + nx, z0 + nz), v(x1 + nx, z1 + nz), v(x1 - nx, z1 - nz), v(x0 - nx, z0 - nz), c, UP);
+      }
+      if (r.w >= 6.5 && !['pedestrian', 'footway', 'path', 'track', 'steps', 'cycleway'].includes(r.t)) {
+        // sidewalks on both sides, a little raised
+        const sw = 1.8, ux = -dz / l, uz = dx / l;
+        for (const side of [1, -1]) {
+          for (let s = 0; s < n; s++) {
+            const t0 = s / n, t1 = (s + 1) / n;
+            const x0 = ax + dx * t0, z0 = az + dz * t0, x1 = ax + dx * t1, z1 = az + dz * t1;
+            const o1 = side * hw, o2 = side * (hw + sw);
+            const v = (x, z, up) => [x, H(x, z) + lift + up, z];
+            batch.quad(v(x0 + ux * o1, z0 + uz * o1, 0.18), v(x1 + ux * o1, z1 + uz * o1, 0.18), v(x1 + ux * o2, z1 + uz * o2, 0.18), v(x0 + ux * o2, z0 + uz * o2, 0.18), SIDEWALK, UP);
+            batch.quad(v(x0 + ux * o1, z0 + uz * o1, 0), v(x1 + ux * o1, z1 + uz * o1, 0), v(x1 + ux * o1, z1 + uz * o1, 0.18), v(x0 + ux * o1, z0 + uz * o1, 0.18), CURB, [ux * -side, 0, uz * -side]);
+          }
+        }
+        if (['primary', 'secondary', 'tertiary', 'trunk'].includes(r.t)) {
+          // dashed centre line
+          const dw = 0.09, ux = -dz / l * dw, uz = dx / l * dw;
+          for (let d0 = (dashPhase % 6); d0 < l; d0 += 6) {
+            const d1 = Math.min(l, d0 + 3);
+            const x0 = ax + dx / l * d0, z0 = az + dz / l * d0, x1 = ax + dx / l * d1, z1 = az + dz / l * d1;
+            const v = (x, z) => [x, H(x, z) + lift + 0.03, z];
+            batch.quad(v(x0 + ux, z0 + uz), v(x1 + ux, z1 + uz), v(x1 - ux, z1 - uz), v(x0 - ux, z0 - uz), LINE, UP);
+          }
+          dashPhase = (dashPhase + l) % 6;
+        }
+        // street lamps every ~40 m, alternating sides
+        for (lampAcc += l; lampAcc > 40; lampAcc -= 40) {
+          const t = 1 - (lampAcc - 40) / l;
+          const side = (lamps.length % 2 ? 1 : -1) * (hw + 1.2);
+          const lx = ax + dx * t + (-dz / l) * side, lz = az + dz * t + (dx / l) * side;
+          lamps.push([lx, H(lx, lz), lz, Math.atan2(dz / l * -Math.sign(side), -dx / l * -Math.sign(side))]);
+        }
       }
       if (i > 0) { // round joint
         const seg = 8, y = H(ax, az) + lift;
@@ -207,7 +269,10 @@ export function buildWorld(map, scene, terrain, maxTex) {
       const dx = bx - ax, dz = bz - az, l = Math.hypot(dx, dz) || 1;
       const out = [flip * dz / l, 0, -flip * dx / l];
       batch.quad([ax, foot, az], [bx, foot, bz], [bx, y0 + 0.8, bz], [ax, y0 + 0.8, az], plinth, out);
-      batch.quad([ax, y0 + 0.8, az], [bx, y0 + 0.8, bz], [bx, y1, bz], [ax, y1, az], wall, out);
+      const cols = l > 2.5 ? Math.max(1, Math.round(l / 3.2)) : 0;
+      const floors = Math.max(1, Math.round((h - 0.8) / 3));
+      const uvs = cols ? [[0, 0], [cols, 0], [cols, floors], [0, floors]] : null;
+      batch.quad([ax, y0 + 0.8, az], [bx, y0 + 0.8, bz], [bx, y1, bz], [ax, y1, az], wall, out, uvs);
     }
     if (house && poly.length <= 10) {
       const apex = [cx, y1 + Math.min(3.2, Math.sqrt(area) * 0.35), cz];
@@ -226,7 +291,9 @@ export function buildWorld(map, scene, terrain, maxTex) {
     result.buildingGrid.insertBox({ poly, bb }, bb);
     if (b.n) result.landmarks.push({ n: b.n, x: cx, z: cz, y: y1 + 4, c: 'building' });
   }
-  bChunks.addTo(scene, new THREE.MeshLambertMaterial({ vertexColors: true }), { cast: true });
+  bChunks.addTo(scene, new THREE.MeshLambertMaterial({ vertexColors: true, map: windowTexture() }), { cast: true });
+
+  addLamps(scene, lamps);
 
   // ---- Trees ---------------------------------------------------------------------
   addTrees(scene, treeSpots, result.buildingGrid, rand, H);
@@ -289,4 +356,21 @@ function addTrees(scene, spots, buildingGrid, rand, H) {
   place(round, blobs);
   place(cone, cones);
   for (const mesh of [trunks, blobs, cones]) { mesh.castShadow = true; mesh.receiveShadow = true; mesh.computeBoundingSphere(); scene.add(mesh); }
+}
+
+function addLamps(scene, lamps) {
+  if (!lamps.length) return;
+  const pole = new THREE.CylinderGeometry(0.07, 0.1, 5, 6).translate(0, 2.5, 0);
+  const arm = new THREE.BoxGeometry(0.08, 0.08, 1.1).translate(0, 4.95, -0.5);
+  const head = new THREE.BoxGeometry(0.35, 0.16, 0.6).translate(0, 4.88, -1.0);
+  const dark = new THREE.MeshLambertMaterial({ color: '#59606b' });
+  const glow = new THREE.MeshLambertMaterial({ color: '#fff4d6', emissive: '#ffe2a8', emissiveIntensity: 0.6 });
+  const meshes = [new THREE.InstancedMesh(pole, dark, lamps.length), new THREE.InstancedMesh(arm, dark, lamps.length), new THREE.InstancedMesh(head, glow, lamps.length)];
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(1, 1, 1), Y = new THREE.Vector3(0, 1, 0);
+  lamps.forEach(([x, y, z, rot], i) => {
+    q.setFromAxisAngle(Y, rot);
+    m.compose(p.set(x, y, z), q, s);
+    for (const mesh of meshes) mesh.setMatrixAt(i, m);
+  });
+  for (const mesh of meshes) { mesh.castShadow = true; mesh.computeBoundingSphere(); scene.add(mesh); }
 }

@@ -110,7 +110,10 @@ class Movers {
       return near ? d < 300 : d > 160 && d < 380;
     });
     if (!cands.length) { a.alive = false; return; }
-    const from = cands[Math.floor(rand() * cands.length)];
+    let from = cands[Math.floor(rand() * cands.length)];
+    for (let tries = 0; tries < 8 && this.list.some((b) => b !== a && b.alive && Math.hypot(b.x - nodes[from].x, b.z - nodes[from].z) < 15); tries++) {
+      from = cands[Math.floor(rand() * cands.length)];
+    }
     const n = nodes[from];
     a.alive = true;
     a.prev = from; a.to = n.next[Math.floor(rand() * n.next.length)];
@@ -275,10 +278,22 @@ export function makeLife({ scene, terrain, map, player, sunDir }) {
     cars.list.forEach((a, i) => {
       if (!a.alive || Math.hypot(a.x - p.x, a.z - p.z) > 500) cars.spawn(a, p.x, p.z, rand);
       if (!a.alive) { carBody.setMatrixAt(i, hidden); carCab.setMatrixAt(i, hidden); carWheels.setMatrixAt(i, hidden); return; }
-      const ahead = ((p.x - a.x) * (a.dirX || 0) + (p.z - a.z) * (a.dirZ || 0));
-      const dist = Math.hypot(p.x - a.x, p.z - a.z);
-      const target = dist < 9 && ahead > 0 ? 0 : a.speed;
-      a.v += (target - a.v) * Math.min(1, dt * 3);
+      const dX = a.dirX || 0, dZ = a.dirZ || 0;
+      let target = a.speed;
+      // brake for the player standing in the lane ahead
+      const pa = (p.x - a.x) * dX + (p.z - a.z) * dZ, pl = Math.abs((p.x - a.x) * dZ - (p.z - a.z) * dX);
+      if (pa > 0 && pa < 11 && pl < 3.5) target = 0;
+      // keep a gap to the car in front going the same way, so they queue instead of overlapping
+      for (const b of cars.list) {
+        if (b === a || !b.alive) continue;
+        const ax = b.x - a.x, az = b.z - a.z;
+        const ahead = ax * dX + az * dZ;
+        if (ahead <= 0 || ahead > 14) continue;
+        if (Math.abs(ax * dZ - az * dX) > 3) continue;
+        if ((b.dirX || 0) * dX + (b.dirZ || 0) * dZ < 0.2) continue;
+        target = Math.min(target, ahead < 7 ? 0 : b.v * 0.8);
+      }
+      a.v += (target - a.v) * Math.min(1, dt * (target < a.v ? 5 : 2));
       cars.step(a, dt, rand);
       const off = Math.min(2, a.halfW / 2);
       const x = a.x + -a.dirZ * off, z = a.z + a.dirX * off;

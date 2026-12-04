@@ -6,6 +6,7 @@ import { Player } from './player.js';
 import { Game } from './game.js';
 import { UI } from './ui.js';
 import { makeLife } from './life.js';
+import { makeDecor } from './decor.js';
 
 const canvas = document.getElementById('scene');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -167,6 +168,7 @@ function currentStreet(x, z) {
 // ---- A living town: sky, clouds, birds, people, cars ----
 const life = makeLife({ scene, terrain, map, player, sunDir: SUN_OFFSET.clone().normalize() });
 life.patchScene(scene);
+const decor = makeDecor({ scene, terrain, world, player }); // after patchScene: grass has its own wind shader
 
 // ---- Game -----------------------------------------------------------------------
 let yaw = 0, pitch = 0.42, dist = 14, mapMode = false, labelsOn = true;
@@ -243,10 +245,11 @@ function frame() {
   let mx = fwdX * fz + rightX * fx, mz = fwdZ * fz + rightZ * fx;
   const ml = Math.hypot(mx, mz);
   if (ml > 0) { mx /= ml; mz /= ml; }
-  player.update(dt, mx, mz, run ? 11 : 4.5, blocked);
+  player.update(dt, mx, mz, run ? 15 : 4.5, blocked, run);
   player.obj.position.y = H(player.obj.position.x, player.obj.position.z);
   if (!frozen) game.update(dt);
   life.update(dt, camera, mapMode);
+  decor.update(dt);
 
   // camera
   const targetDist = mapMode ? 520 : dist;

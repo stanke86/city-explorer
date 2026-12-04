@@ -46,6 +46,27 @@ export class Player {
     blob.rotation.x = -Math.PI / 2; blob.position.y = 0.15;
     g.add(blob);
 
+    // kick scooter ("trotinet"), folded away until you ride
+    const sc = new THREE.Group();
+    const frame = mat('#81b29a'), black = mat('#3a3a3a'), grip = mat('#e07a5f');
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.06, 0.8), frame); deck.position.set(0, 0.13, 0.02);
+    const wheelGeo = new THREE.CylinderGeometry(0.1, 0.1, 0.06, 12).rotateZ(Math.PI / 2);
+    const w1 = new THREE.Mesh(wheelGeo, black); w1.position.set(0, 0.1, -0.44);
+    const w2 = new THREE.Mesh(wheelGeo, black); w2.position.set(0, 0.1, 0.44);
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.05, 8), frame);
+    stem.position.set(0, 0.62, -0.47); stem.rotation.x = -0.12;
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.6, 8).rotateZ(Math.PI / 2), frame); bar.position.set(0, 1.13, -0.53);
+    const gl = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.12, 8).rotateZ(Math.PI / 2), grip); gl.position.set(-0.27, 1.13, -0.53);
+    const gr = gl.clone(); gr.position.x = 0.27;
+    sc.add(deck, w1, w2, stem, bar, gl, gr);
+    sc.traverse((m) => { if (m.isMesh) m.castShadow = true; });
+    sc.scale.setScalar(0.001);
+    sc.visible = false;
+    g.add(sc);
+    this.scooter = sc;
+    this.ride = 0;      // 0 = walking, 1 = fully on the scooter
+    this.kick = 0;
+
     scene.add(g);
     this.obj = g;
     this.heading = 0;
@@ -65,26 +86,48 @@ export class Player {
     this.obj.position.set(best[0], 0, best[1]);
   }
 
-  update(dt, mx, mz, maxSpeed, blocked) {
+  update(dt, mx, mz, maxSpeed, blocked, riding = false) {
     const moving = mx !== 0 || mz !== 0;
     const target = moving ? maxSpeed : 0;
-    this.speed += (target - this.speed) * (1 - Math.exp(-dt * 10));
+    // the scooter picks up speed more gently than your legs do
+    this.speed += (target - this.speed) * (1 - Math.exp(-dt * (riding ? 2.2 : 10)));
     const p = this.obj.position;
     if (moving) {
       const want = Math.atan2(-mx, -mz);
       let diff = want - this.heading;
       diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-      this.heading += diff * (1 - Math.exp(-dt * 14));
-      this.dir = [mx, mz];
+      this.heading += diff * (1 - Math.exp(-dt * (riding ? 7 : 14)));
+      this.dir = [-Math.sin(this.heading), -Math.cos(this.heading)];
     }
     if (this.speed > 0.05 && this.dir) {
       const step = this.speed * dt;
       const nx = p.x + this.dir[0] * step, nz = p.z + this.dir[1] * step;
       if (!blocked(nx, nz)) { p.x = nx; p.z = nz; }
-      else if (!blocked(nx, p.z)) p.x = nx;          // slide along walls
-      else if (!blocked(p.x, nz)) p.z = nz;
+      else if (!blocked(nx, p.z)) { p.x = nx; this.speed *= 0.9; }   // slide along walls
+      else if (!blocked(p.x, nz)) { p.z = nz; this.speed *= 0.9; }
+      else this.speed = 0;
     }
     this.body.rotation.y = this.heading;
+    this.scooter.rotation.y = this.heading;
+
+    // hop on / off the scooter
+    this.ride += ((riding ? 1 : 0) - this.ride) * (1 - Math.exp(-dt * 10));
+    const k = Math.max(0.001, this.ride);
+    this.scooter.scale.setScalar(k);
+    this.scooter.visible = this.ride > 0.02;
+
+    if (this.ride > 0.5) {
+      // standing on the deck, hands on the bar, back foot kicking now and then
+      const pushing = moving && this.speed < maxSpeed * 0.92;
+      this.kick += dt * (pushing ? 6 : 2.2);
+      const kickAmt = pushing || Math.sin(this.kick * 0.25) > 0.6 ? Math.max(0, Math.sin(this.kick)) : 0;
+      this.legL.rotation.x = 0.05;
+      this.legR.rotation.x = -0.7 * kickAmt;
+      this.armL.rotation.x = this.armR.rotation.x = 0.95;
+      this.body.position.y = 0.17 + Math.sin(this.kick) * 0.02 * kickAmt;
+      this.body.rotation.x = 0;
+      return;
+    }
 
     // walk cycle
     const s = Math.min(1, this.speed / 4.5);

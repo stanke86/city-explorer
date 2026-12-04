@@ -84,7 +84,7 @@ export class UI {
        <p>Learn your neighbourhood by heart. Each level gives you four tasks: find a street, solve a riddle,
        photograph a landmark, track down a shop. The clock gets tighter and the signs disappear as you go.</p>
        ${cont ? `<p class="muted">Saved: level ${s.level} · ${s.score} pts · best ${s.best || 0} pts</p>` : ''}
-       <p class="keys"><kbd>WASD</kbd> walk · <kbd>Shift</kbd> run · drag to look · <kbd>F</kbd> photo · <kbd>Q</kbd> hint (−15 s) · <kbd>M</kbd> map · <kbd>Esc</kbd> menu</p>`,
+       <p class="keys"><kbd>WASD</kbd> walk · <kbd>Shift</kbd> hold to ride the scooter · drag to look · <kbd>F</kbd> photo · <kbd>Q</kbd> hint (−15 s) · <kbd>M</kbd> map · <kbd>Esc</kbd> menu</p>`,
       [
         ...(cont ? [[`Continue level ${s.level}`, () => this.onPlay(s.level), true]] : []),
         [cont ? 'New game' : 'Play', () => this.onPlay(1), !cont],
