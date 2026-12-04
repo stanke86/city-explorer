@@ -20,6 +20,10 @@ export const PLACES = [
   { n: 'Kuća veverica', riddle: 'A kindergarten named after a squirrel\'s house.' },
   { n: 'Vrtić Puž', riddle: 'A kindergarten named after the slowest animal in the garden.' },
   { n: '11148 Beograd 60', short: 'Banjica post office', riddle: 'Letters and parcels: find the post office near TC Banjica.' },
+  { n: 'Univerzitet Singidunum', riddle: 'A university named after the old Roman name for Belgrade.' },
+  { n: 'Centralno groblje', riddle: 'A big cemetery up near Braće Jerković, with a name that makes it sound like it is right in the middle of town.' },
+  { n: 'Sterling', riddle: 'A hotel named after the British pound.' },
+  { n: 'Kraljeva bašta', riddle: 'A restaurant whose name means "the King\'s garden".' },
 ];
 
 // "Find any …" tasks: reach any feature of that kind.

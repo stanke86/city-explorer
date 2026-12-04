@@ -5,6 +5,7 @@ import { pointInPoly, segDist2, Grid } from './geo.js';
 import { Player } from './player.js';
 import { Game } from './game.js';
 import { UI } from './ui.js';
+import { makeLife } from './life.js';
 
 const canvas = document.getElementById('scene');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -20,9 +21,9 @@ const scene = new THREE.Scene();
 scene.background = SKY;
 scene.fog = new THREE.Fog(SKY, 180, 900);
 
-const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.5, 4000);
+const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.5, 8000);
 
-scene.add(new THREE.HemisphereLight('#fff3df', '#a9b98a', 1.7));
+scene.add(new THREE.HemisphereLight('#e6f1ff', '#a9b98a', 1.7));
 const sun = new THREE.DirectionalLight('#ffdcae', 2.4);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
@@ -163,6 +164,10 @@ function currentStreet(x, z) {
   return best.n || ({ footway: 'Footpath', path: 'Path', service: 'Side lane', steps: 'Steps', track: 'Track' }[best.t] || 'Unnamed street');
 }
 
+// ---- A living town: sky, clouds, birds, people, cars ----
+const life = makeLife({ scene, terrain, map, player, sunDir: SUN_OFFSET.clone().normalize() });
+life.patchScene(scene);
+
 // ---- Game -----------------------------------------------------------------------
 let yaw = 0, pitch = 0.42, dist = 14, mapMode = false, labelsOn = true;
 const ui = new UI();
@@ -241,6 +246,7 @@ function frame() {
   player.update(dt, mx, mz, run ? 11 : 4.5, blocked);
   player.obj.position.y = H(player.obj.position.x, player.obj.position.z);
   if (!frozen) game.update(dt);
+  life.update(dt, camera, mapMode);
 
   // camera
   const targetDist = mapMode ? 520 : dist;
@@ -251,8 +257,8 @@ function frame() {
   camPos.y = Math.max(camPos.y, H(camPos.x, camPos.z) + 1.5); // never dip under a hill
   camera.position.lerp(camPos, 1 - Math.exp(-dt * 8));
   camera.lookAt(p.x, p.y + 1.6, p.z);
-  scene.fog.near = mapMode ? 1500 : 180;
-  scene.fog.far = mapMode ? 4000 : 900;
+  scene.fog.near = mapMode ? 1500 : 260;
+  scene.fog.far = mapMode ? 4000 : 1500;
 
   sun.position.copy(p).add(SUN_OFFSET);
   sun.target.position.copy(p);
@@ -285,6 +291,6 @@ function frame() {
 }
 
 document.getElementById('loading').classList.add('hidden');
-window.__game = { player, world, map, game, terrain }; // handy for debugging in the console
+window.__game = { player, world, map, game, terrain, life }; // handy for debugging in the console
 ui.menu();
 requestAnimationFrame(frame);
